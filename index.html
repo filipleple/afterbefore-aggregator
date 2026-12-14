@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>afterbefore · map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css">
+<style>
+  :root { --paper:#f5f0e6; --ink:#2b2620; --muted:#7a6f62; --rule:#ddd3c2; --accent:#a8492a; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); }
+  #app { display:flex; height:100vh; }
+  #side { width:340px; flex:none; display:flex; flex-direction:column; background:var(--paper); border-right:1px solid var(--rule); }
+  #side header { padding:14px 14px 10px; border-bottom:1px solid var(--rule); }
+  h1 { margin:0 0 10px; font:600 20px/1.1 Georgia, "Times New Roman", serif; }
+  h1 small { font:12px system-ui, sans-serif; color:var(--muted); margin-left:6px; }
+  .row { display:flex; gap:6px; margin-top:6px; }
+  input[type=search], select { flex:1; min-width:0; padding:6px 8px; border:1px solid var(--rule); border-radius:6px; background:#fffdf8; font:inherit; }
+  button { padding:6px 10px; border:1px solid var(--accent); border-radius:6px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  #listhead { padding:8px 14px 4px; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  #list { list-style:none; margin:0; padding:0 6px 10px; overflow:auto; flex:1; }
+  #list li { display:flex; gap:10px; padding:6px 8px; border-radius:6px; cursor:pointer; align-items:center; }
+  #list li:hover { background:#ebe3d4; }
+  #list img { width:56px; height:42px; object-fit:cover; border-radius:3px; flex:none; background:#ddd3c2; filter:sepia(.25); }
+  #list .t { font-weight:550; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  #list .m { color:var(--muted); font-size:12px; }
+  #map { flex:1; }
+  .ab-dot { width:14px; height:14px; border-radius:50%; background:var(--accent); border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.35); }
+  .ab-dot.approx { background:#c9a227; }
+  .me { width:16px; height:16px; border-radius:50%; background:#2a6fdb; border:3px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.3); }
+  .leaflet-popup-content { margin:10px 12px; }
+  .pop h2 { margin:0 0 4px; font:600 15px/1.25 Georgia, serif; }
+  .pop .meta { color:var(--muted); font-size:12px; margin-bottom:8px; }
+  .ba { position:relative; user-select:none; touch-action:none; cursor:ew-resize; line-height:0; background:#ddd; min-height:120px; }
+  .ba img { width:100%; display:block; }
+  .ba img.then { position:absolute; inset:0; height:100%; object-fit:cover; }
+  .ba .bar { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:#fff; box-shadow:0 0 3px rgba(0,0,0,.6); pointer-events:none; }
+  .ba .tag { position:absolute; top:6px; padding:1px 6px; border-radius:3px; background:rgba(0,0,0,.55); color:#fff; font:11px/1.6 system-ui; pointer-events:none; }
+  .single { width:100%; display:block; }
+  .pop .foot { display:flex; justify-content:space-between; margin-top:8px; font-size:12px; }
+  .pop a { color:var(--accent); }
+  #empty { padding:2em; font:16px/1.5 system-ui; }
+  @media (max-width: 720px) {
+    #app { flex-direction:column-reverse; }
+    #side { width:auto; height:42vh; border-right:0; border-top:1px solid var(--rule); }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <header>
+      <h1>afterbefore <small id="count"></small></h1>
+      <div class="row"><input id="q" type="search" placeholder="Filter by title, e.g. Wrzeszcz, 1910…"></div>
+      <div class="row"><select id="cat"><option value="">All cities</option></select><button id="locate" title="Centre the map on your location">Near me</button></div>
+    </header>
+    <div id="listhead">Nearest to map centre</div>
+    <ol id="list"></ol>
+  </aside>
+  <div id="map"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
+<script src="data.js"></script>
+<script>
+(function () {
+  const DATA = window.AB_DATA;
+  if (!DATA || !DATA.features) {
+    document.body.innerHTML = '<p id="empty">No <code>data.js</code> found. Run <code>python3 scrape.py</code> in this folder first.</p>';
+    return;
+  }
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fold = s => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l').replace(/Ł/g, 'L').toLowerCase();
+  const fmtDist = d => d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(d < 10000 ? 1 : 0) + ' km';
+
+  const feats = DATA.features.map((f, i) => ({
+    i, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], p: f.properties,
+    key: fold(f.properties.title + ' ' + (f.properties.label || '')),
+    thumb: (f.properties.pairs[0] && f.properties.pairs[0].then) || f.properties.images[0] || '',
+    shown: true,
+  }));
+  const posts = new Set(feats.map(f => f.p.post_id));
+  document.getElementById('count').textContent = `${posts.size} photos · ${feats.length} points`;
+
+  // ---- map
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('ab-view') || 'null'); } catch (e) {}
+  const map = L.map('map').setView(saved ? [saved.lat, saved.lng] : [54.372, 18.638], saved ? saved.z : 13);
+
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors · photos &copy; afterbefore.pl' });
+  const carto = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    maxZoom: 20, subdomains: 'abcd', attribution: '&copy; OpenStreetMap contributors &copy; CARTO · photos &copy; afterbefore.pl' });
+  const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, attribution: 'Imagery &copy; Esri · photos &copy; afterbefore.pl' });
+  osm.addTo(map);
+  L.control.layers({ 'OpenStreetMap': osm, 'Carto Voyager': carto, 'Satellite': sat }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
+
+  const icon = L.divIcon({ className: 'ab-dot', iconSize: [14, 14] });
+  const iconApprox = L.divIcon({ className: 'ab-dot approx', iconSize: [14, 14] });
+  const cluster = L.markerClusterGroup({ maxClusterRadius: 40, showCoverageOnHover: false, spiderfyOnMaxZoom: true });
+  map.addLayer(cluster);
+
+  function popupHtml(f) {
+    const p = f.p, pair = p.pairs[0];
+    const years = (p.title.match(/(\d{4})\s*\/\s*(\d{4})/) || []);
+    let media = '';
+    if (pair) {
+      media = `<div class="ba">
+          <img class="now" src="${esc(pair.now)}" alt="">
+          <img class="then" src="${esc(pair.then)}" alt="">
+          <div class="bar"></div>
+          <span class="tag" style="left:6px">${esc(years[1] || 'then')}</span>
+          <span class="tag" style="right:6px">${esc(years[2] || 'now')}</span>
+        </div>`;
+    } else if (p.images.length) {
+      media = `<img class="single" src="${esc(p.images[0])}" alt="">`;
+    }
+    const meta = [p.categories.join(', '), p.label, p.approx ? 'approximate location' : ''].filter(Boolean).map(esc).join(' · ');
+    const more = p.pairs.length > 1 ? `+${p.pairs.length - 1} more in post` : (p.images.length > 1 ? `+${p.images.length - 1} more images` : '');
+    return `<div class="pop"><h2>${esc(p.title)}</h2><div class="meta">${meta}</div>${media}
+      <div class="foot"><a href="${esc(p.link)}" target="_blank" rel="noopener">Open post ↗</a><span>${esc(more)}</span></div></div>`;
+  }
+
+  // Built once per marker and reused: popup.update() re-runs the content function,
+  // and returning the same node keeps the slider's listeners attached.
+  function popupEl(f) {
+    if (f.el) return f.el;
+    const root = document.createElement('div');
+    root.innerHTML = popupHtml(f);
+    root.querySelectorAll('img').forEach(img => img.addEventListener('load', () => {
+      const pp = f.m.getPopup(); if (pp && pp.isOpen()) pp.update();
+    }, { once: true }));
+    wire(root);
+    return (f.el = root);
+  }
+
+  function wire(root) {
+    const ba = root.querySelector('.ba');
+    if (!ba) return;
+    const then = ba.querySelector('.then'), bar = ba.querySelector('.bar');
+    const set = v => { v = Math.max(0, Math.min(100, v)); then.style.clipPath = `inset(0 ${100 - v}% 0 0)`; bar.style.left = v + '%'; };
+    const fromEvent = e => { const r = ba.getBoundingClientRect(); set((e.clientX - r.left) / r.width * 100); };
+    let dragging = false;
+    ba.addEventListener('pointerdown', e => { dragging = true; ba.setPointerCapture(e.pointerId); fromEvent(e); });
+    ba.addEventListener('pointermove', e => { if (dragging || e.pointerType === 'mouse') fromEvent(e); });
+    ba.addEventListener('pointerup', () => { dragging = false; });
+    set(50);
+  }
+
+  feats.forEach(f => {
+    f.m = L.marker([f.lat, f.lng], { icon: f.p.approx ? iconApprox : icon, title: f.p.title });
+    f.m.bindPopup(() => popupEl(f), { maxWidth: 520, minWidth: 320, autoPanPadding: [30, 30] });
+  });
+
+  // ---- filters
+  const catSel = document.getElementById('cat');
+  const catCount = {};
+  feats.forEach(f => f.p.categories.forEach(c => { catCount[c] = (catCount[c] || 0) + 1; }));
+  Object.keys(catCount).sort((a, b) => catCount[b] - catCount[a]).forEach(c => {
+    const o = document.createElement('option'); o.value = c; o.textContent = `${c} (${catCount[c]})`; catSel.appendChild(o);
+  });
+
+  function applyFilter() {
+    const q = fold(document.getElementById('q').value.trim()), cat = catSel.value;
+    feats.forEach(f => { f.shown = (!q || f.key.includes(q)) && (!cat || f.p.categories.includes(cat)); });
+    cluster.clearLayers();
+    cluster.addLayers(feats.filter(f => f.shown).map(f => f.m));
+    refreshList();
+  }
+  let t;
+  document.getElementById('q').addEventListener('input', () => { clearTimeout(t); t = setTimeout(applyFilter, 150); });
+  catSel.addEventListener('change', () => {
+    applyFilter();
+    const vis = feats.filter(f => f.shown);
+    if (catSel.value && vis.length) map.fitBounds(L.latLngBounds(vis.map(f => [f.lat, f.lng])).pad(0.1));
+  });
+
+  // ---- nearest list
+  const list = document.getElementById('list');
+  function refreshList() {
+    const c = map.getCenter(), best = new Map();
+    feats.forEach(f => {
+      if (!f.shown) return;
+      const d = c.distanceTo([f.lat, f.lng]), prev = best.get(f.p.post_id);
+      if (!prev || d < prev.d) best.set(f.p.post_id, { f, d });
+    });
+    const top = [...best.values()].sort((a, b) => a.d - b.d).slice(0, 40);
+    list.innerHTML = top.map(({ f, d }) => `<li data-i="${f.i}">
+        ${f.thumb ? `<img loading="lazy" src="${esc(f.thumb)}" alt="">` : '<img alt="">'}
+        <div><div class="t">${esc(f.p.title)}</div><div class="m">${fmtDist(d)} · ${esc(f.p.categories.join(', '))}</div></div></li>`).join('');
+  }
+  list.addEventListener('click', e => {
+    const li = e.target.closest('li'); if (!li) return;
+    const f = feats[+li.dataset.i];
+    cluster.zoomToShowLayer(f.m, () => f.m.openPopup());
+  });
+
+  map.on('moveend', () => {
+    refreshList();
+    const c = map.getCenter();
+    try { localStorage.setItem('ab-view', JSON.stringify({ lat: c.lat, lng: c.lng, z: map.getZoom() })); } catch (e) {}
+  });
+
+  // ---- near me
+  let me = null;
+  document.getElementById('locate').addEventListener('click', () => map.locate({ setView: true, maxZoom: 16 }));
+  map.on('locationfound', e => {
+    if (me) me.remove();
+    me = L.marker(e.latlng, { icon: L.divIcon({ className: 'me', iconSize: [16, 16] }), interactive: false }).addTo(map);
+  });
+  map.on('locationerror', e => alert('Could not get your location: ' + e.message));
+
+  applyFilter();
+})();
+</script>
+</body>
+</html>
