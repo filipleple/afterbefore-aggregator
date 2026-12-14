@@ -1,5 +1,9 @@
 # afterbefore.pl on one map
 
+![](ss.png)
+
+## How to run
+
 Put `scrape.py` and `index.html` in one folder.
 
 ```
